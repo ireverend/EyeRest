@@ -7,7 +7,7 @@ private final class NonActivatingPillPanel: NSPanel {
 }
 
 private struct PreBreakPillView: View {
-    @ObservedObject var engine: EyeRestTimerEngine
+    @ObservedObject var timerManager: TimerManager
 
     var body: some View {
         HStack(spacing: 10) {
@@ -15,7 +15,7 @@ private struct PreBreakPillView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            Text("Eye break in \(max(1, engine.remainingSeconds))s")
+            Text("Eye break in \(max(1, timerManager.displayedSeconds))s")
                 .font(.system(size: 13, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
@@ -24,14 +24,14 @@ private struct PreBreakPillView: View {
             Divider()
                 .frame(height: 14)
 
-            Button("Delay \(engine.settings.delayDurationMinutes)m") {
-                engine.delayBreak()
+            Button("Delay \(timerManager.settings.delayDurationMinutes)m") {
+                timerManager.delayBreak()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
 
             Button("Skip") {
-                engine.skipBreak()
+                timerManager.skipBreak()
             }
             .buttonStyle(.borderless)
             .controlSize(.small)
@@ -72,16 +72,16 @@ struct VisualEffectBackdrop: NSViewRepresentable {
 @MainActor
 final class PreBreakPillController {
     private var panel: NonActivatingPillPanel?
-    private let engine: EyeRestTimerEngine
+    private let timerManager: TimerManager
 
-    init(engine: EyeRestTimerEngine) {
-        self.engine = engine
+    init(timerManager: TimerManager) {
+        self.timerManager = timerManager
     }
 
     func show() {
         guard panel == nil else { return }
 
-        let hostingView = NSHostingView(rootView: PreBreakPillView(engine: engine))
+        let hostingView = NSHostingView(rootView: PreBreakPillView(timerManager: timerManager))
         let fittingSize = hostingView.fittingSize
         let size = NSSize(
             width: max(290, fittingSize.width),

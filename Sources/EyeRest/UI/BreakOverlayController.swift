@@ -21,11 +21,11 @@ private final class BreakOverlayWindow: NSWindow {
 }
 
 private struct BreakOverlayView: View {
-    @ObservedObject var engine: EyeRestTimerEngine
+    @ObservedObject var timerManager: TimerManager
 
     private var ringProgress: Double {
-        let total = max(1, engine.breakTotalSeconds)
-        return min(1.0, max(0.0, Double(engine.breakRemainingSeconds) / Double(total)))
+        let total = max(1, timerManager.breakTotalSeconds)
+        return min(1.0, max(0.0, Double(timerManager.displayedSeconds) / Double(total)))
     }
 
     var body: some View {
@@ -62,7 +62,7 @@ private struct BreakOverlayView: View {
                         .animation(.linear(duration: 0.9), value: ringProgress)
 
                     VStack(spacing: 2) {
-                        Text("\(max(0, engine.breakRemainingSeconds))")
+                        Text("\(max(0, timerManager.displayedSeconds))")
                             .font(.system(size: 46, weight: .light, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.white)
@@ -77,22 +77,24 @@ private struct BreakOverlayView: View {
 
                 HStack(spacing: 14) {
                     Button {
-                        engine.delayBreak()
+                        timerManager.delayBreak()
                     } label: {
-                        Text("Delay \(engine.settings.delayDurationMinutes) min")
+                        Text("Delay \(timerManager.settings.delayDurationMinutes) min")
                             .font(.system(size: 14, weight: .medium))
                             .padding(.horizontal, 18)
                             .padding(.vertical, 9)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(OverlayCapsuleButtonStyle(isProminent: false))
 
                     Button {
-                        engine.skipBreak()
+                        timerManager.skipBreak()
                     } label: {
                         Text("Skip")
                             .font(.system(size: 14, weight: .medium))
                             .padding(.horizontal, 22)
                             .padding(.vertical, 9)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(OverlayCapsuleButtonStyle(isProminent: true))
                 }
@@ -123,21 +125,22 @@ private struct OverlayCapsuleButtonStyle: ButtonStyle {
                 Capsule()
                     .strokeBorder(Color.white.opacity(isProminent ? 0.0 : 0.25), lineWidth: 0.75)
             )
+            .contentShape(Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 
 @MainActor
 final class BreakOverlayController {
-    private let engine: EyeRestTimerEngine
+    private let timerManager: TimerManager
     private var windows: [BreakOverlayWindow] = []
     private var escapeKeyMonitor: Any?
     private nonisolated(unsafe) var screenObserver: NSObjectProtocol?
     private var isVisible = false
 
-    init(engine: EyeRestTimerEngine) {
-        self.engine = engine
+    init(timerManager: TimerManager) {
+        self.timerManager = timerManager
     }
 
     deinit {
@@ -231,7 +234,7 @@ final class BreakOverlayController {
         window.isReleasedWhenClosed = false
         window.ignoresMouseEvents = false
         window.onEscapePressed = { [weak self] in
-            self?.engine.skipBreak()
+            self?.timerManager.skipBreak()
         }
 
         let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
@@ -240,7 +243,7 @@ final class BreakOverlayController {
         effectView.blendingMode = .behindWindow
         effectView.state = .active
 
-        let hostingView = NSHostingView(rootView: BreakOverlayView(engine: engine))
+        let hostingView = NSHostingView(rootView: BreakOverlayView(timerManager: timerManager))
         hostingView.frame = effectView.bounds
         hostingView.autoresizingMask = [.width, .height]
         effectView.addSubview(hostingView)
@@ -262,7 +265,7 @@ final class BreakOverlayController {
         escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 Task { @MainActor [weak self] in
-                    self?.engine.skipBreak()
+                    self?.timerManager.skipBreak()
                 }
                 return nil
             }

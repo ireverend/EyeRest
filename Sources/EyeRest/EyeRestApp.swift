@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsStore?
-    private var engine: EyeRestTimerEngine?
+    private var timerManager: TimerManager?
     private var preBreakPillController: PreBreakPillController?
     private var breakOverlayController: BreakOverlayController?
     private var statusBarController: StatusBarController?
@@ -12,27 +12,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let settings = SettingsStore()
-        let engine = EyeRestTimerEngine(settings: settings)
-        let pillController = PreBreakPillController(engine: engine)
-        let overlayController = BreakOverlayController(engine: engine)
-        let statusController = StatusBarController(engine: engine, settings: settings)
+        let timerManager = TimerManager(settings: settings)
+        let pillController = PreBreakPillController(timerManager: timerManager)
+        let overlayController = BreakOverlayController(timerManager: timerManager)
+        let statusController = StatusBarController(timerManager: timerManager, settings: settings)
 
-        engine.onShowPreBreakPill = { [weak pillController] in
+        timerManager.onShowPreBreakPill = { [weak pillController] in
             pillController?.show()
         }
-        engine.onHidePreBreakPill = { [weak pillController] in
+        timerManager.onHidePreBreakPill = { [weak pillController] in
             pillController?.hide()
         }
-        engine.onShowBreakOverlay = { [weak statusController, weak overlayController] in
+        timerManager.onShowBreakOverlay = { [weak statusController, weak overlayController] in
             statusController?.closePopover()
             overlayController?.show()
         }
-        engine.onHideBreakOverlay = { [weak overlayController] in
+        timerManager.onHideBreakOverlay = { [weak overlayController] in
             overlayController?.hide()
         }
 
         self.settings = settings
-        self.engine = engine
+        self.timerManager = timerManager
         self.preBreakPillController = pillController
         self.breakOverlayController = overlayController
         self.statusBarController = statusController

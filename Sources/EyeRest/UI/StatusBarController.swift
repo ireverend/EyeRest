@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class StatusBarController: NSObject, NSPopoverDelegate {
-    private let engine: EyeRestTimerEngine
+    private let timerManager: TimerManager
     private let settings: SettingsStore
     private let popoverUIState = PopoverUIState()
     private let statusItem: NSStatusItem
@@ -15,9 +15,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var lastRenderedTitle: String?
     private var lastRenderedIconOnly: Bool?
     private var outsideClickMonitor: Any?
+    private nonisolated(unsafe) var resignActiveObserver: NSObjectProtocol?
 
-    init(engine: EyeRestTimerEngine, settings: SettingsStore) {
-        self.engine = engine
+    init(timerManager: TimerManager, settings: SettingsStore) {
+        self.timerManager = timerManager
         self.settings = settings
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
@@ -26,14 +27,24 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         configureStatusButton()
         configurePopover()
         bindUpdates()
-        updateStatusItemAppearance()
+        updateStatusItemAppearance(
+            state: timerManager.state,
+            displayedSeconds: timerManager.displayedSeconds,
+            showTimeInMenuBar: settings.showTimeInMenuBar
+        )
+    }
+
+    deinit {
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+        }
     }
 
     func closePopover() {
         if popover.isShown {
             popover.performClose(nil)
         }
-        removeOutsideClickMonitor()
+        removeDismissMonitors()
     }
 
     // MARK: - Setup
@@ -47,17 +58,17 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func configurePopover() {
-        popover.behavior = .transient
-        popover.animates = true
+        popover.behavior = .applicationDefined
+        popover.animates = false
         popover.delegate = self
 
         let rootView = PopoverView(
-            engine: engine,
+            timerManager: timerManager,
             settings: settings,
             uiState: popoverUIState,
             onTakeBreakNow: { [weak self] in
                 self?.closePopover()
-                self?.engine.takeBreakNow()
+                self?.timerManager.takeBreakNow()
             },
             onQuit: {
                 NSApp.terminate(nil)
@@ -68,36 +79,24 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func bindUpdates() {
-        Publishers.CombineLatest4(
-            engine.$state,
-            engine.$remainingSeconds,
-            engine.$breakRemainingSeconds,
+        Publishers.CombineLatest3(
+            timerManager.$state,
+            timerManager.$displayedSeconds,
             settings.$showTimeInMenuBar
         )
-        .sink { [weak self] state, remainingSeconds, breakRemainingSeconds, showTimeInMenuBar in
+        .sink { [weak self] state, displayedSeconds, showTimeInMenuBar in
             self?.updateStatusItemAppearance(
                 state: state,
-                remainingSeconds: remainingSeconds,
-                breakRemainingSeconds: breakRemainingSeconds,
+                displayedSeconds: displayedSeconds,
                 showTimeInMenuBar: showTimeInMenuBar
             )
         }
         .store(in: &cancellables)
     }
 
-    private func updateStatusItemAppearance() {
-        updateStatusItemAppearance(
-            state: engine.state,
-            remainingSeconds: engine.remainingSeconds,
-            breakRemainingSeconds: engine.breakRemainingSeconds,
-            showTimeInMenuBar: settings.showTimeInMenuBar
-        )
-    }
-
     private func updateStatusItemAppearance(
         state: TimerState,
-        remainingSeconds: Int,
-        breakRemainingSeconds: Int,
+        displayedSeconds: Int,
         showTimeInMenuBar: Bool
     ) {
         guard let button = statusItem.button else { return }
@@ -107,21 +106,29 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             guard showTimeInMenuBar else { return nil }
             switch state {
             case .onBreak:
-                return "\(max(0, breakRemainingSeconds))s"
-            case .preBreakWarning:
-                return "\(max(1, remainingSeconds))s"
-            case .running, .paused, .autoPaused:
-                if remainingSeconds <= 0 {
+                return "\(max(0, displayedSeconds))s"
+            case .running:
+                if displayedSeconds > 0 && displayedSeconds <= TimerManager.preBreakWarningLeadSeconds {
+                    return "\(displayedSeconds)s"
+                }
+                if displayedSeconds <= 0 {
                     return "0m"
                 }
-                let minutes = Int(ceil(Double(remainingSeconds) / 60.0))
+                let minutes = Int(ceil(Double(displayedSeconds) / 60.0))
+                return "\(minutes)m"
+            case .pausedManually, .autoPaused:
+                if displayedSeconds <= 0 {
+                    return "0m"
+                }
+                let minutes = Int(ceil(Double(displayedSeconds) / 60.0))
                 return "\(minutes)m"
             }
         }()
+
         let titleText = formattedTime.map { " \($0)" } ?? ""
         let iconOnly = !showTimeInMenuBar
 
-        // Avoid redundant AppKit redraws when icon, text, and display mode are unchanged.
+        // Only update the menu bar item when the icon, rendered text, or mode actually changes.
         if symbolName == lastRenderedSymbol
             && titleText == lastRenderedTitle
             && iconOnly == lastRenderedIconOnly {
@@ -170,26 +177,43 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
-        installOutsideClickMonitor()
+        installDismissMonitors()
     }
 
     func popoverDidClose(_ notification: Notification) {
-        removeOutsideClickMonitor()
+        removeDismissMonitors()
     }
 
-    private func installOutsideClickMonitor() {
-        guard outsideClickMonitor == nil else { return }
-        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.closePopover()
+    private func installDismissMonitors() {
+        if outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.closePopover()
+                }
+            }
+        }
+
+        if resignActiveObserver == nil {
+            resignActiveObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.closePopover()
+                }
             }
         }
     }
 
-    private func removeOutsideClickMonitor() {
+    private func removeDismissMonitors() {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
+        }
+        if let observer = resignActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignActiveObserver = nil
         }
     }
 }

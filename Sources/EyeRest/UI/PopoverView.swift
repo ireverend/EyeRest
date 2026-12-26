@@ -8,7 +8,7 @@ final class PopoverUIState: ObservableObject {
 }
 
 struct PopoverView: View {
-    @ObservedObject var engine: EyeRestTimerEngine
+    @ObservedObject var timerManager: TimerManager
     @ObservedObject var settings: SettingsStore
     @ObservedObject var uiState: PopoverUIState
     let onTakeBreakNow: () -> Void
@@ -36,7 +36,7 @@ struct PopoverView: View {
             // Header
             HStack(alignment: .center) {
                 HStack(spacing: 6) {
-                    Image(systemName: engine.state.isActiveIcon ? "eye.fill" : "eye.slash")
+                    Image(systemName: timerManager.state.isActiveIcon ? "eye.fill" : "eye.slash")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(statusColor)
                     Text("EyeRest")
@@ -50,12 +50,12 @@ struct PopoverView: View {
 
             // Countdown Card
             VStack(spacing: 8) {
-                Text(engine.state == .onBreak ? "\(engine.breakRemainingSeconds)s" : engine.formattedWorkCountdown)
+                Text(timerManager.formattedCountdown)
                     .font(.system(size: 40, weight: .light, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
 
-                ProgressView(value: engine.state == .onBreak ? engine.breakProgress : engine.workProgress)
+                ProgressView(value: timerManager.state.isOnBreak ? timerManager.breakProgress : timerManager.workProgress)
                     .progressViewStyle(.linear)
                     .tint(statusColor)
 
@@ -71,18 +71,19 @@ struct PopoverView: View {
                     .fill(Color.primary.opacity(0.05))
             )
 
-            // Primary Controls
+            // Action Controls (full-width hit targets, zero lag)
             VStack(spacing: 8) {
                 Button {
-                    engine.toggleStartPause()
+                    timerManager.togglePauseResume()
                 } label: {
-                    Label(startPauseTitle, systemImage: startPauseIcon)
+                    Label(pauseResumeTitle, systemImage: pauseResumeIcon)
                         .font(.system(size: 13, weight: .semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(PrimaryActionButtonStyle(isDisabled: engine.state == .onBreak))
-                .disabled(engine.state == .onBreak)
+                .buttonStyle(NeutralActionButtonStyle(variant: .primary, isDisabled: timerManager.state.isOnBreak))
+                .disabled(timerManager.state.isOnBreak)
 
                 HStack(spacing: 8) {
                     Button {
@@ -90,20 +91,26 @@ struct PopoverView: View {
                     } label: {
                         Label("Take Break Now", systemImage: "sparkles")
                             .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(engine.state == .onBreak)
+                    .buttonStyle(NeutralActionButtonStyle(variant: .secondary, isDisabled: timerManager.state.isOnBreak))
+                    .disabled(timerManager.state.isOnBreak)
 
                     Button {
-                        engine.resetTimer()
+                        timerManager.resetTimer()
                     } label: {
                         Label("Reset", systemImage: "arrow.counterclockwise")
                             .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                    .buttonStyle(NeutralActionButtonStyle(variant: .secondary, isDisabled: false))
+                    .frame(width: 86)
                 }
             }
 
@@ -112,23 +119,27 @@ struct PopoverView: View {
             // Footer
             HStack {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        uiState.showingSettings = true
-                    }
+                    uiState.showingSettings = true
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                         .font(.system(size: 12))
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
 
                 Spacer()
 
-                Button("Quit") {
+                Button {
                     onQuit()
+                } label: {
+                    Text("Quit")
+                        .font(.system(size: 12))
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 12))
+                .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
             }
         }
@@ -144,13 +155,16 @@ struct PopoverView: View {
                 Text("Settings")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Button("Done") {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        uiState.showingSettings = false
-                    }
+                Button {
+                    uiState.showingSettings = false
+                } label: {
+                    Text("Done")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(NeutralActionButtonStyle(variant: .secondary, isDisabled: false))
             }
 
             Divider()
@@ -275,11 +289,15 @@ struct PopoverView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button("Quit") {
+                Button {
                     onQuit()
+                } label: {
+                    Text("Quit")
+                        .font(.system(size: 12))
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 12))
+                .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
             }
         }
@@ -293,7 +311,7 @@ struct PopoverView: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 6, height: 6)
-            Text(engine.state.shortStatusLabel)
+            Text(timerManager.state.shortStatusLabel)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(statusColor)
         }
@@ -306,46 +324,47 @@ struct PopoverView: View {
     }
 
     private var statusColor: Color {
-        switch engine.state {
-        case .running, .preBreakWarning, .onBreak:
+        switch timerManager.state {
+        case .running, .onBreak:
             return .green
-        case .paused:
+        case .pausedManually:
             return .orange
         case .autoPaused:
             return Color(nsColor: .systemGray)
         }
     }
 
-    private var startPauseTitle: String {
-        switch engine.state {
-        case .paused, .autoPaused:
-            return "Start"
-        case .running, .preBreakWarning, .onBreak:
+    private var pauseResumeTitle: String {
+        switch timerManager.state {
+        case .pausedManually, .autoPaused:
+            return "Resume"
+        case .running, .onBreak:
             return "Pause"
         }
     }
 
-    private var startPauseIcon: String {
-        switch engine.state {
-        case .paused, .autoPaused:
+    private var pauseResumeIcon: String {
+        switch timerManager.state {
+        case .pausedManually, .autoPaused:
             return "play.fill"
-        case .running, .preBreakWarning, .onBreak:
+        case .running, .onBreak:
             return "pause.fill"
         }
     }
 
     private var subtitleText: String {
-        switch engine.state {
+        switch timerManager.state {
         case .running:
+            if timerManager.isPreBreakWarningActive {
+                return "Break starting in \(max(1, timerManager.displayedSeconds))s"
+            }
             return "Next break: \(settings.breakDurationSeconds)s · Look 20 feet away"
-        case .preBreakWarning:
-            return "Break starting in \(max(1, engine.remainingSeconds))s"
         case .onBreak:
             return "Look 20 feet away"
-        case .paused:
+        case .pausedManually:
             return "Timer paused"
-        case .autoPaused(let reason):
-            return "Auto-paused: \(reason.label)"
+        case .autoPaused(_, let reason):
+            return "Auto-paused: \(reason)"
         }
     }
 }
@@ -358,12 +377,27 @@ private enum NeutralPalette {
 
     static let primaryFillPressed = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark ? NSColor(white: 0.43, alpha: 1.0) : NSColor(white: 0.33, alpha: 1.0)
+        return isDark ? NSColor(white: 0.44, alpha: 1.0) : NSColor(white: 0.34, alpha: 1.0)
     })
 
     static let primaryBorder = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return isDark ? NSColor(white: 1.0, alpha: 0.16) : NSColor(white: 0.0, alpha: 0.14)
+    })
+
+    static let secondaryFill = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 0.22, alpha: 1.0) : NSColor(white: 0.92, alpha: 1.0)
+    })
+
+    static let secondaryFillPressed = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 0.30, alpha: 1.0) : NSColor(white: 0.84, alpha: 1.0)
+    })
+
+    static let secondaryBorder = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 1.0, alpha: 0.12) : NSColor(white: 0.0, alpha: 0.10)
     })
 
     static let chipSelectedFill = Color(nsColor: NSColor(name: nil) { appearance in
@@ -372,23 +406,42 @@ private enum NeutralPalette {
     })
 }
 
-private struct PrimaryActionButtonStyle: ButtonStyle {
+private struct NeutralActionButtonStyle: ButtonStyle {
+    enum Variant {
+        case primary
+        case secondary
+    }
+
+    let variant: Variant
     let isDisabled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color.white.opacity(isDisabled ? 0.55 : 1.0))
-            .frame(maxWidth: .infinity)
+        let fill: Color = {
+            switch variant {
+            case .primary:
+                return configuration.isPressed ? NeutralPalette.primaryFillPressed : NeutralPalette.primaryFill
+            case .secondary:
+                return configuration.isPressed ? NeutralPalette.secondaryFillPressed : NeutralPalette.secondaryFill
+            }
+        }()
+
+        let border: Color = (variant == .primary) ? NeutralPalette.primaryBorder : NeutralPalette.secondaryBorder
+        let foreground: Color = (variant == .primary)
+            ? Color.white.opacity(isDisabled ? 0.55 : 1.0)
+            : Color.primary.opacity(isDisabled ? 0.45 : 1.0)
+
+        return configuration.label
+            .foregroundStyle(foreground)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(configuration.isPressed ? NeutralPalette.primaryFillPressed : NeutralPalette.primaryFill)
-                    .opacity(isDisabled ? 0.45 : 1.0)
+                    .fill(fill)
+                    .opacity(isDisabled ? 0.5 : 1.0)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(NeutralPalette.primaryBorder, lineWidth: 0.75)
+                    .strokeBorder(border, lineWidth: 0.75)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
     }
 }
 
@@ -409,7 +462,7 @@ private struct PresetChip: View {
                         .fill(isSelected ? NeutralPalette.chipSelectedFill : Color.primary.opacity(0.08))
                 )
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
