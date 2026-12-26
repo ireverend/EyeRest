@@ -43,7 +43,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         button.imagePosition = .imageLeading
         button.target = self
         button.action = #selector(togglePopover(_:))
-        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.sendAction(on: [.leftMouseDown, .rightMouseDown])
     }
 
     private func configurePopover() {
@@ -167,8 +167,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func showPopover() {
         guard let button = statusItem.button else { return }
+        NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
         installOutsideClickMonitor()
     }
 

@@ -312,24 +312,24 @@ struct PopoverView: View {
         case .paused:
             return .orange
         case .autoPaused:
-            return .blue
+            return Color(nsColor: .systemGray)
         }
     }
 
     private var startPauseTitle: String {
         switch engine.state {
-        case .paused:
+        case .paused, .autoPaused:
             return "Start"
-        case .running, .preBreakWarning, .autoPaused, .onBreak:
+        case .running, .preBreakWarning, .onBreak:
             return "Pause"
         }
     }
 
     private var startPauseIcon: String {
         switch engine.state {
-        case .paused:
+        case .paused, .autoPaused:
             return "play.fill"
-        case .running, .preBreakWarning, .autoPaused, .onBreak:
+        case .running, .preBreakWarning, .onBreak:
             return "pause.fill"
         }
     }
@@ -350,25 +350,45 @@ struct PopoverView: View {
     }
 }
 
+private enum NeutralPalette {
+    static let primaryFill = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 0.34, alpha: 1.0) : NSColor(white: 0.24, alpha: 1.0)
+    })
+
+    static let primaryFillPressed = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 0.43, alpha: 1.0) : NSColor(white: 0.33, alpha: 1.0)
+    })
+
+    static let primaryBorder = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 1.0, alpha: 0.16) : NSColor(white: 0.0, alpha: 0.14)
+    })
+
+    static let chipSelectedFill = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark ? NSColor(white: 0.36, alpha: 1.0) : NSColor(white: 0.26, alpha: 1.0)
+    })
+}
+
 private struct PrimaryActionButtonStyle: ButtonStyle {
     let isDisabled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(Color.white.opacity(isDisabled ? 0.6 : 1.0))
+            .foregroundStyle(Color.white.opacity(isDisabled ? 0.55 : 1.0))
+            .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        Color(nsColor: .systemBlue)
-                            .opacity(isDisabled ? 0.45 : (configuration.isPressed ? 0.8 : 1.0))
-                    )
+                    .fill(configuration.isPressed ? NeutralPalette.primaryFillPressed : NeutralPalette.primaryFill)
+                    .opacity(isDisabled ? 0.45 : 1.0)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                    .strokeBorder(NeutralPalette.primaryBorder, lineWidth: 0.75)
             )
-            .scaleEffect(configuration.isPressed ? 0.99 : 1.0)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 
@@ -386,9 +406,10 @@ private struct PresetChip: View {
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isSelected ? Color(nsColor: .systemBlue) : Color.primary.opacity(0.08))
+                        .fill(isSelected ? NeutralPalette.chipSelectedFill : Color.primary.opacity(0.08))
                 )
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
     }

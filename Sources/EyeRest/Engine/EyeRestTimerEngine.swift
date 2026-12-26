@@ -83,6 +83,8 @@ final class EyeRestTimerEngine: ObservableObject {
     private var sleepOrLockDate: Date?
     private var wasOnBreakBeforeSleep: Bool = false
     private var lastConfiguredWorkSeconds: Int
+    private var lastNonSelfFrontmostPID: pid_t?
+    private var overriddenFullScreenPID: pid_t?
     private var cancellables = Set<AnyCancellable>()
 
     init(settings: SettingsStore, activityMonitor: SystemActivityMonitor = SystemActivityMonitor()) {
@@ -92,6 +94,11 @@ final class EyeRestTimerEngine: ObservableObject {
         self.breakRemainingSeconds = settings.breakDurationSeconds
         self.breakTotalSeconds = settings.breakDurationSeconds
         self.lastConfiguredWorkSeconds = settings.workIntervalSeconds
+
+        if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           frontPID != ProcessInfo.processInfo.processIdentifier {
+            self.lastNonSelfFrontmostPID = frontPID
+        }
 
         bindActivityMonitor()
         bindSettings()
@@ -143,9 +150,11 @@ final class EyeRestTimerEngine: ObservableObject {
     func toggleStartPause() {
         switch state {
         case .paused:
-            state = .running
-            startTimerIfNeeded()
-        case .running, .preBreakWarning, .autoPaused:
+            resumeManually()
+        case .autoPaused:
+            resumeManually()
+        case .running, .preBreakWarning:
+            overriddenFullScreenPID = nil
             dismissPreBreakPillIfNeeded()
             state = .paused
             stopTimer()
@@ -153,6 +162,28 @@ final class EyeRestTimerEngine: ObservableObject {
             // Do nothing while overlay is up; user uses Skip/Delay on overlay.
             break
         }
+    }
+
+    private func resumeManually() {
+        let wasFullScreenAutoPaused = (state == .autoPaused(.fullScreen))
+        if wasFullScreenAutoPaused {
+            overriddenFullScreenPID = lastNonSelfFrontmostPID
+        } else if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  frontPID != ProcessInfo.processInfo.processIdentifier {
+            overriddenFullScreenPID = frontPID
+        }
+
+        if remainingSeconds <= 0 {
+            remainingSeconds = settings.workIntervalSeconds
+        }
+
+        if remainingSeconds <= Self.preBreakWarningLeadSeconds {
+            state = .preBreakWarning
+            onShowPreBreakPill?()
+        } else {
+            state = .running
+        }
+        restartTimer()
     }
 
     func takeBreakNow() {
@@ -194,6 +225,11 @@ final class EyeRestTimerEngine: ObservableObject {
 
     // MARK: - Timer Management (Single 1-Second Timer Only While Active)
 
+    private func restartTimer() {
+        stopTimer()
+        startTimerIfNeeded()
+    }
+
     private func startTimerIfNeeded() {
         guard state != .paused, state != .autoPaused(.screenLocked) else {
             stopTimer()
@@ -202,11 +238,11 @@ final class EyeRestTimerEngine: ObservableObject {
         guard tickTimer == nil else { return }
 
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.handleTick()
             }
         }
-        timer.tolerance = 0.2
+        timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
         tickTimer = timer
     }
@@ -266,6 +302,11 @@ final class EyeRestTimerEngine: ObservableObject {
             }
 
         case .autoPaused(.fullScreen):
+            // Ignore checks while EyeRest itself is frontmost (e.g. user inspecting the popover).
+            if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+               frontPID == ProcessInfo.processInfo.processIdentifier {
+                return
+            }
             if !settings.autoPauseFullScreen || !activityMonitor.isFrontmostAppFullScreen() {
                 resumeFromAutoPause()
             }
@@ -316,7 +357,13 @@ final class EyeRestTimerEngine: ObservableObject {
     }
 
     private func shouldAutoPauseForFullScreen() -> Bool {
-        settings.autoPauseFullScreen && activityMonitor.isFrontmostAppFullScreen()
+        guard settings.autoPauseFullScreen else { return false }
+        if let overriddenPID = overriddenFullScreenPID,
+           let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           frontPID == overriddenPID {
+            return false
+        }
+        return activityMonitor.isFrontmostAppFullScreen()
     }
 
     private func resumeFromAutoPause() {
@@ -372,8 +419,27 @@ final class EyeRestTimerEngine: ObservableObject {
     }
 
     private func handleFrontmostAppOrSpaceChanged() {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            if frontPID == selfPID {
+                // Don't let opening EyeRest's own popover alter full-screen auto-pause state.
+                return
+            }
+            if frontPID != lastNonSelfFrontmostPID {
+                lastNonSelfFrontmostPID = frontPID
+                if frontPID != overriddenFullScreenPID {
+                    overriddenFullScreenPID = nil
+                }
+            }
+        }
+
         switch state {
         case .autoPaused(.fullScreen):
+            // Ignore checks while EyeRest itself is frontmost (e.g. user inspecting the popover).
+            if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+               frontPID == ProcessInfo.processInfo.processIdentifier {
+                return
+            }
             if !settings.autoPauseFullScreen || !activityMonitor.isFrontmostAppFullScreen() {
                 resumeFromAutoPause()
             }
